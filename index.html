@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    /* 画面の余白をゼロにする設定 */
+    html, body { 
+      margin: 0 !important; 
+      padding: 0 !important; 
+      background: #fff9e6; 
+      font-family: 'Hiragino Sans', sans-serif; 
+      text-align: center;
+      width: 100%;
+      overflow-x: hidden;
+    }
+
+    #game-area {
+      padding: 5px 10px 100px 10px; 
+      margin-top: 0px; 
+    }
+
+    .btn { 
+      padding: 18px; 
+      font-size: 22px; 
+      background: #4caf50; 
+      color: white; 
+      border-radius: 50px; 
+      border: none; 
+      width: 90%; 
+      max-width: 400px; 
+      margin: 10px auto; 
+      display: block; 
+      box-shadow: 0 4px #2e7d32; 
+      cursor: pointer; 
+      -webkit-tap-highlight-color: transparent; 
+    }
+    .btn:active { transform: translateY(2px); box-shadow: none; background: #45a049; }
+    .menu-btn { background: #ff9800; box-shadow: 0 4px #e68a00; }
+    .hint-btn { background: #9e9e9e; box-shadow: 0 3px #757575; font-size: 16px; width: 50%; padding: 10px; margin-top: 20px; }
+    
+    #question { font-size: 24px; font-weight: bold; margin: 15px 0; color: #ff6600; min-height: 50px; }
+    #q-num { color: #666; font-size: 16px; margin-bottom: 2px; }
+    #block-info { color: #d32f2f; font-size: 18px; font-weight: bold; margin-bottom: 5px; }
+    #hint-text { color: #607d8b; font-size: 16px; margin-top: 5px; min-height: 20px; font-weight: bold; }
+
+    @keyframes bounce {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-10px); }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-area">
+    <div id="question">クイズを よみこんでいます...</div>
+  </div>
+
+  <script>
+    let allQuizzes = [];
+    let currentBlock = 0;
+    let currentInBlock = 0;
+    let score = 0;
+    const pageSize = 10; // 1グループ10問
+    let isUnlocked = false;
+
+    // 音源の設定（GitHub等の外部URLはそのまま使えます）
+    const soundCorrect = new Audio('https://github.com/deppo0220/quiz-sounds/raw/refs/heads/main/seikai.mp3');
+    const soundWrong = new Audio('https://github.com/deppo0220/quiz-sounds/raw/refs/heads/main/hazure.mp3');
+    const soundFinish = new Audio('https://github.com/deppo0220/quiz-sounds/raw/refs/heads/main/owari.mp3');
+    const soundPerfect = new Audio('https://github.com/deppo0220/quiz-sounds/raw/refs/heads/main/perfect.mp3');
+
+    window.onload = loadData;
+
+    // GitHub Pages用のデータ読み込み関数
+    async function loadData() {
+      try {
+        const response = await fetch('quiz_data.json'); // 同じ階層のJSONを読み込む
+        if (!response.ok) throw new Error('Network response was not ok');
+        const data = await response.json();
+
+        // JSONの項目名をプログラム用に変換
+        allQuizzes = data.map(item => ({
+          q: item.問題文,
+          os: [item.選択肢１, item.選択肢２, item.選択肢３],
+          a: parseInt(item.正解番号),
+          title: item.クイズ名,
+          hint: item.ヒント
+        }));
+
+        showMenu();
+      } catch (e) {
+        document.getElementById('question').innerText = "データの読み込みに しっぱいしました。";
+        console.error(e);
+      }
+    }
+
+    function showMenu() {
+      let html = `<h2 style="color: #ff6600; margin-top: 20px;">どのクイズに チャレンジする？</h2>`;
+      // 10問おきにタイトルを拾ってメニューを作成
+      for (let i = 0; i < allQuizzes.length; i += pageSize) {
+        const blockIdx = i / pageSize;
+        const title = allQuizzes[i].title || (blockIdx + 1) + "グループめ";
+        html += `<button class="btn menu-btn" onclick="unlockAndStart(${blockIdx})">${title}</button>`;
+      }
+      document.getElementById('game-area').innerHTML = html;
+    }
+
+    function unlockAndStart(blockIdx) {
+      if (!isUnlocked) {
+        soundCorrect.volume = 0.01;
+        soundCorrect.play().then(() => {
+          soundCorrect.pause();
+          soundCorrect.currentTime = 0;
+          soundCorrect.volume = 1.0;
+        }).catch(e => {});
+        isUnlocked = true;
+      }
+      startBlock(blockIdx);
+    }
+
+    function startBlock(blockIdx) {
+      currentBlock = blockIdx;
+      currentInBlock = 0;
+      score = 0;
+      showQuiz();
+    }
+
+    function showQuiz() {
+      const actualIdx = (currentBlock * pageSize) + currentInBlock;
+      const q = allQuizzes[actualIdx];
+      const blockTitle = q.title || (currentBlock + 1) + "グループめ";
+
+      document.getElementById('game-area').innerHTML = `
+        <div id="block-info">✨ ${blockTitle} ✨</div>
+        <p id="q-num">だい ${currentInBlock + 1} もん</p>
+        <div id="question">${q.q}</div>
+        <div id="choices"></div>
+        <div id="hint-text"></div>
+        <button id="h-btn" class="btn hint-btn" onclick="showHint()">💡 ヒントをみる</button>
+      `;
+      
+      const area = document.getElementById('choices');
+      q.os.forEach((txt, i) => {
+        const b = document.createElement('button');
+        b.className = "btn";
+        b.innerText = txt;
+        b.onclick = () => check(i);
+        area.appendChild(b);
+      });
+
+      if (!q.hint) {
+        document.getElementById('h-btn').style.display = 'none';
+      }
+    }
+
+    function showHint() {
+      const actualIdx = (currentBlock * pageSize) + currentInBlock;
+      document.getElementById('hint-text').innerText = "ヒント： " + allQuizzes[actualIdx].hint;
+      document.getElementById('h-btn').style.display = 'none';
+    }
+
+    function check(idx) {
+      const actualIdx = (currentBlock * pageSize) + currentInBlock;
+      const isCorrect = (idx === allQuizzes[actualIdx].a);
+      document.getElementById('choices').innerHTML = ""; 
+      document.getElementById('h-btn').style.display = 'none';
+
+      if (isCorrect) {
+        score++;
+        document.getElementById('question').innerText = "⭕️ せいかい！";
+        forcePlay(soundCorrect);
+      } else {
+        document.getElementById('question').innerText = "❌ ざんねん！";
+        forcePlay(soundWrong);
+      }
+
+      currentInBlock++;
+      setTimeout(() => {
+        if (currentInBlock < pageSize && (currentBlock * pageSize) + currentInBlock < allQuizzes.length) {
+          showQuiz();
+        } else {
+          finish();
+        }
+      }, 1200);
+    }
+
+    function forcePlay(audio) {
+      audio.load();
+      audio.play().catch(e => console.log("Play blocked"));
+    }
+
+    function finish() {
+      if (score === 10) {
+        forcePlay(soundPerfect);
+      } else {
+        forcePlay(soundFinish);
+      }
+
+      let msg = `${currentInBlock}もんちゅう ${score}もん せいかい！`;
+      let specialMsg = "";
+      if (score === 10) {
+        specialMsg = `<div style="color: #ff0000; font-size: 26px; font-weight: bold; margin: 15px 0; animation: bounce 1s infinite;">🎊 パーフェクト！ 🎊</div>`;
+      }
+
+      let html = `
+        <h1 style="color: #ff6600;">おわり！</h1>
+        ${specialMsg}
+        <p style="font-size: 20px;">${msg}</p>
+        <button class="btn menu-btn" onclick="showMenu()">🏠 メニューにもどる</button>
+      `;
+      document.getElementById('game-area').innerHTML = html;
+    }
+  </script>
+</body>
+</html>
